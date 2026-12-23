@@ -1,15 +1,22 @@
 # AI VIDEO STUDIO
 
-Initial Android application foundation.
+Android application foundation for prompt-driven video creation.
 
-Included:
-- Russian-language Android interface
-- Prompt field and aspect ratio / duration controls
-- GitHub Actions workflow for building a debug APK
+## Implemented
+- Russian-language Compose interface.
+- Prompt, aspect-ratio and duration controls.
+- Local API-key settings screen.
+- API credentials encrypted with AES-GCM; encryption key is held by Android Keystore.
+- GitHub Actions debug APK build.
 
-Not implemented yet: AI script/character/scene generation, video provider integration, audio generation and MP4 assembly. The app reports this honestly rather than pretending a video was created.
+## Not implemented yet
+- AI script, character bible and storyboard generation.
+- A real video-provider adapter and generation job polling.
+- Audio generation, clip assembly and MP4 export.
+
+The app does not claim to generate a video until a provider is integrated and the resulting MP4 can be exported. A saved API key alone does not enable generation.
 
 ## Build
-Open the Actions tab and run **Android APK**, or push to main. Download the artifact **AI-VIDEO-STUDIO-debug-apk**.
+Open the Actions tab and download the **AI-VIDEO-STUDIO-debug-apk** artifact from a successful **Android APK** run.
 
-A supported video-generation API and user-provided credentials are required for real generation. Never commit API keys to this repository.
+Never commit personal API keys to this repository.
