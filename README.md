@@ -11,7 +11,8 @@ Android application for preparing and generating short AI-video clips from a tex
 - Local project history: up to 30 projects, restore and delete.
 - API-key storage encrypted with AES-GCM; encryption key held in Android Keystore.
 - Kandinsky video API adapter: create task, poll task status, download MP4.
-- 5-second test-clip generation and saving to Movies/AI Video Studio.
+- 15-second storyboard-guided video generation (Kandinsky 6.5 Preview T2VA) and MP4 saving to Movies/AI Video Studio.
+- Provider duration validation (5, 10 or 15 seconds) and MP4 container signature check before saving.
 - GitHub Actions debug APK build.
 
 ## Provider access
@@ -19,7 +20,7 @@ The Kandinsky API documentation describes a bearer-token workflow and the model 
 
 ## Still in development
 - LLM-backed script and character-bible generation.
-- Generating all storyboard scenes and stitching them into a full 15/30/60-second MP4.
+- Multi-clip generation and stitching for 30/60-second projects; the current one-shot generation action is limited to 15 seconds.
 - Background-safe job persistence, retry/resume, and detailed provider-state handling.
 - Audio editing, transitions, subtitles, and final export controls.
 
