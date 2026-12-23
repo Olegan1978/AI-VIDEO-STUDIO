@@ -21,8 +21,60 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
 
 private data class Scene(val number: Int, val seconds: Int, val heading: String, val visual: String, val camera: String, val action: String)
+private data class SavedProject(val id: Long, val prompt: String, val ratio: String, val duration: String, val scenes: List<Scene>, val savedAt: Long)
+
+private object ProjectHistory {
+    private const val PREFS = "studio_projects"
+    private const val KEY = "history"
+
+    fun load(context: android.content.Context): List<SavedProject> = try {
+        val raw = context.getSharedPreferences(PREFS, 0).getString(KEY, "[]") ?: "[]"
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i ->
+            val item = array.getJSONObject(i)
+            val sceneArray = item.getJSONArray("scenes")
+            val scenes = (0 until sceneArray.length()).map { j ->
+                val s = sceneArray.getJSONObject(j)
+                Scene(s.getInt("number"), s.getInt("seconds"), s.getString("heading"), s.getString("visual"), s.getString("camera"), s.getString("action"))
+            }
+            SavedProject(item.getLong("id"), item.getString("prompt"), item.getString("ratio"), item.getString("duration"), scenes, item.getLong("savedAt"))
+        }.sortedByDescending { it.savedAt }
+    } catch (_: Exception) { emptyList() }
+
+    fun save(context: android.content.Context, project: SavedProject): List<SavedProject> {
+        val updated = (listOf(project) + load(context).filterNot { it.id == project.id }).take(30)
+        val array = JSONArray()
+        updated.forEach { p ->
+            val scenes = JSONArray()
+            p.scenes.forEach { s ->
+                scenes.put(JSONObject().put("number", s.number).put("seconds", s.seconds).put("heading", s.heading)
+                    .put("visual", s.visual).put("camera", s.camera).put("action", s.action))
+            }
+            array.put(JSONObject().put("id", p.id).put("prompt", p.prompt).put("ratio", p.ratio)
+                .put("duration", p.duration).put("savedAt", p.savedAt).put("scenes", scenes))
+        }
+        context.getSharedPreferences(PREFS, 0).edit().putString(KEY, array.toString()).apply()
+        return updated
+    }
+
+    fun delete(context: android.content.Context, id: Long): List<SavedProject> {
+        val remaining = load(context).filterNot { it.id == id }
+        val array = JSONArray()
+        remaining.forEach { p ->
+            val scenes = JSONArray()
+            p.scenes.forEach { s -> scenes.put(JSONObject().put("number", s.number).put("seconds", s.seconds)
+                .put("heading", s.heading).put("visual", s.visual).put("camera", s.camera).put("action", s.action)) }
+            array.put(JSONObject().put("id", p.id).put("prompt", p.prompt).put("ratio", p.ratio)
+                .put("duration", p.duration).put("savedAt", p.savedAt).put("scenes", scenes))
+        }
+        context.getSharedPreferences(PREFS, 0).edit().putString(KEY, array.toString()).apply()
+        return remaining
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,12 +124,13 @@ private fun StudioScreen() {
     var showApiDialog by remember { mutableStateOf(false) }
     var apiKeyInput by remember { mutableStateOf("") }
     var keyConfigured by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf<List<SavedProject>>(emptyList()) }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val panel = Color(0xFF151D2E)
     val accent = Color(0xFF8B70FF)
 
-    LaunchedEffect(Unit) { keyConfigured = SecureApiKeyStore.hasKey(context) }
+    LaunchedEffect(Unit) { keyConfigured = SecureApiKeyStore.hasKey(context); history = ProjectHistory.load(context) }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = accent, surface = panel)) {
         Column(
@@ -121,7 +174,9 @@ private fun StudioScreen() {
                     scenes = emptyList()
                 } else {
                     scenes = buildStoryboard(prompt, duration, ratio)
-                    status = "Раскадровка собрана: ${scenes.size} сцен, $duration, формат $ratio. Это план производства, не готовый MP4."
+                    val saved = SavedProject(System.currentTimeMillis(), prompt.trim(), ratio, duration, scenes, System.currentTimeMillis())
+                    history = ProjectHistory.save(context, saved)
+                    status = "Раскадровка собрана и сохранена в истории: ${scenes.size} сцен, $duration, формат $ratio. Это план производства, не готовый MP4."
                 }
             }, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp)) {
                 Text("СОБРАТЬ СЦЕНАРИЙ И РАСКАДРОВКУ", fontWeight = FontWeight.Bold)
@@ -133,7 +188,7 @@ private fun StudioScreen() {
                         val continuity = "НЕПРЕРЫВНОСТЬ: Во всех сценах сохраняй одинаковую внешность, одежду, пропорции, цвет и возраст персонажей. Не добавляй новых героев без причины. Сохраняй направление движения и расположение объектов."
                         val negatives = "ИЗБЕГАТЬ: смены внешности героя, лишних конечностей, мерцания, скачков масштаба, внезапной смены локации, текста и логотипов, нелогичных перемещений предметов."
                         val text = scenes.joinToString("\n\n") { s ->
-                            "СЦЕНА ${s.number} / ${s.seconds} сек. — ${s.heading}\\nПРОМПТ: ${s.visual} ${s.camera} ${s.action}\\n$continuity\\n$negatives"
+                            "СЦЕНА ${s.number} / ${s.seconds} сек. — ${s.heading}\nПРОМПТ: ${s.visual} ${s.camera} ${s.action}\n$continuity\n$negatives"
                         }
                         clipboard.setText(AnnotatedString("AI VIDEO STUDIO — ПАКЕТ ПРОМПТОВ\\nИдея: $prompt\\nФормат: $ratio • $duration\\n\\n$text"))
                         status = "Полный пакет промптов для ${scenes.size} сцен скопирован."
@@ -146,6 +201,31 @@ private fun StudioScreen() {
                             Text(scene.visual, color = Color(0xFFD8E0F0), fontSize = 13.sp)
                             Text("КАМЕРА: ${scene.camera}", color = Color(0xFFB8C2D9), fontSize = 12.sp)
                             Text("ДЕЙСТВИЕ: ${scene.action}", color = Color(0xFFB8C2D9), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            if (history.isNotEmpty()) {
+                Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("История проектов", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 18.sp)
+                        Text("Последние 30 проектов сохраняются локально на этом телефоне.", color = Color(0xFFB8C2D9), fontSize = 12.sp)
+                        history.forEach { project ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(project.prompt.take(75), color = Color.White, fontWeight = FontWeight.Medium)
+                                    Text("${project.duration} • ${project.ratio} • ${project.scenes.size} сцен", color = Color(0xFFB8C2D9), fontSize = 11.sp)
+                                }
+                                TextButton(onClick = {
+                                    prompt = project.prompt
+                                    ratio = project.ratio
+                                    duration = project.duration
+                                    scenes = project.scenes
+                                    status = "Проект открыт из истории."
+                                }) { Text("Открыть") }
+                                TextButton(onClick = { history = ProjectHistory.delete(context, project.id) }) { Text("Удалить") }
+                            }
+                            Divider(color = Color(0xFF303B52))
                         }
                     }
                 }
@@ -166,7 +246,7 @@ private fun StudioScreen() {
                     Text(status, color = Color(0xFFD8E0F0), fontSize = 13.sp)
                 }
             }
-            Text("Версия 0.3.0 • Локальный генератор сценария и раскадровки", color = Color(0xFF7F8BA5), fontSize = 11.sp)
+            Text("Версия 0.4.0 • История проектов и раскадровка", color = Color(0xFF7F8BA5), fontSize = 11.sp)
         }
     }
 
