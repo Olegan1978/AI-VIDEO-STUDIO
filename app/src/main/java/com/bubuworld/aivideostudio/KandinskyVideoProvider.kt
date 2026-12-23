@@ -14,21 +14,23 @@ import java.net.URL
 object KandinskyVideoProvider {
     private const val BASE = "https://kandinskyapi.sberdevices.ru/v1"
 
-    suspend fun generateFiveSecondClip(
+    suspend fun generateClip(
         prompt: String,
         ratio: String,
+        durationSeconds: Int,
         token: String,
         onProgress: (String) -> Unit
     ): ByteArray = withContext(Dispatchers.IO) {
         require(prompt.isNotBlank()) { "Опиши сцену для генерации." }
         require(token.isNotBlank()) { "Сначала добавь API-токен." }
+        require(durationSeconds in listOf(5, 10, 15)) { "Длительность Kandinsky должна быть 5, 10 или 15 секунд." }
 
         val payload = JSONObject()
             .put("censor", true)
             .put("params", JSONObject()
                 .put("query", prompt.take(2048))
                 .put("aspect_ratio", ratio)
-                .put("duration", 5))
+                .put("duration", durationSeconds))
         val created = request("POST", "$BASE/tasks/kandinsky6.5-preview-t2va", token, payload.toString())
         val taskId = JSONObject(String(created, Charsets.UTF_8)).optString("task_id")
         if (taskId.isBlank()) throw IllegalStateException("Провайдер не вернул task_id.")
