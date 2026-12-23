@@ -22,7 +22,7 @@ object KandinskyVideoProvider {
         onProgress: (String) -> Unit
     ): ByteArray = withContext(Dispatchers.IO) {
         require(prompt.isNotBlank()) { "Опиши сцену для генерации." }
-        require(token.isNotBlank()) { "Сначала добавь API-токен." }
+        require(normalizeToken(token).isNotBlank()) { "Сначала добавь API-токен Kandinsky API." }
         require(durationSeconds in listOf(5, 10, 15)) { "Длительность Kandinsky должна быть 5, 10 или 15 секунд." }
 
         val payload = JSONObject()
@@ -31,7 +31,8 @@ object KandinskyVideoProvider {
                 .put("query", prompt.take(2048))
                 .put("aspect_ratio", ratio)
                 .put("duration", durationSeconds))
-        val created = request("POST", "$BASE/tasks/kandinsky6.5-preview-t2va", token, payload.toString())
+        val cleanToken = normalizeToken(token)
+        val created = request("POST", "$BASE/tasks/kandinsky6.5-preview-t2va", cleanToken, payload.toString())
         val taskId = JSONObject(String(created, Charsets.UTF_8)).optString("task_id")
         if (taskId.isBlank()) throw IllegalStateException("Провайдер не вернул task_id.")
 
@@ -39,7 +40,7 @@ object KandinskyVideoProvider {
         var lastStatus = ""
         for (attempt in 0 until 120) {
             delay(5000)
-            val statusBytes = request("GET", "$BASE/tasks/$taskId", token)
+            val statusBytes = request("GET", "$BASE/tasks/$taskId", cleanToken)
             val statusJson = JSONObject(String(statusBytes, Charsets.UTF_8))
             lastStatus = statusJson.optString("status").ifBlank {
                 statusJson.optString("state")
@@ -56,7 +57,7 @@ object KandinskyVideoProvider {
         }
         if (!finished) throw IllegalStateException("Провайдер не завершил задачу за 10 минут. Последний статус: $lastStatus")
         onProgress("Клип готов. Скачиваю MP4…")
-        val bytes = request("GET", "$BASE/tasks/$taskId/result", token)
+        val bytes = request("GET", "$BASE/tasks/$taskId/result", cleanToken)
         if (bytes.size < 1024) {
             throw IllegalStateException("Провайдер вернул пустой или слишком маленький MP4.")
         }
@@ -68,6 +69,11 @@ object KandinskyVideoProvider {
         }
         bytes
     }
+
+    /** Accept either a raw token or a copied "Bearer <token>" value. */
+    private fun normalizeToken(value: String): String = value.trim()
+        .removePrefix("Bearer ").removePrefix("bearer ")
+        .trim().trim('"').trim('\'').trim()
 
     private fun request(method: String, address: String, token: String, body: String? = null): ByteArray {
         val connection = (URL(address).openConnection() as HttpURLConnection).apply {
@@ -87,8 +93,17 @@ object KandinskyVideoProvider {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.use { it.readBytes() } ?: ByteArray(0)
             if (code !in 200..299) {
-                val detail = runCatching { JSONObject(String(response, Charsets.UTF_8)).optString("message") }.getOrNull()
-                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Ошибка API HTTP $code")
+                val responseText = String(response, Charsets.UTF_8).trim()
+                val detail = runCatching {
+                    val json = JSONObject(responseText)
+                    listOf("message", "detail", "error", "description")
+                        .firstNotNullOfOrNull { key -> json.optString(key).takeIf { it.isNotBlank() && it != "null" } }
+                }.getOrNull()
+                val safeDetail = (detail ?: responseText).take(700)
+                val hint = if (code == 401) {
+                    "Kandinsky отклонил авторизацию (401). Нужен отдельный активный токен Kandinsky API, выданный для API-доступа; ключ GigaChat или токен личного кабинета не подойдёт."
+                } else "Ошибка API HTTP $code."
+                throw IllegalStateException(listOf(hint, safeDetail).filter { it.isNotBlank() }.joinToString("\n"))
             }
             return response
         } finally {
