@@ -278,7 +278,7 @@ private fun StudioScreen() {
                                                 ?: throw IllegalStateException("Не удалось записать MP4.")
                                             uri
                                         }
-                                        status = "Готово! 5-секундный клип сохранён в Movies/AI Video Studio. Файл: $savedUri"
+                                        status = "Готово! 15-секундный клип сохранён в Movies/AI Video Studio. Файл: $savedUri"
                                     } catch (error: Exception) {
                                         status = "Генерация не завершена: ${error.message ?: "неизвестная ошибка"}"
                                     } finally {
@@ -314,7 +314,7 @@ private fun StudioScreen() {
             title = { Text("Ключ API видеопровайдера") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Ключ хранится локально в зашифрованном виде. Сам видеопровайдер пока не подключён.")
+                    Text("Вставь отдельный токен Kandinsky API. Можно вставить как сам токен, так и строку Bearer с токеном. Ключ GigaChat не подходит.")
                     OutlinedTextField(value = apiKeyInput, onValueChange = { apiKeyInput = it }, modifier = Modifier.fillMaxWidth(), label = { Text("API-ключ") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
             },
