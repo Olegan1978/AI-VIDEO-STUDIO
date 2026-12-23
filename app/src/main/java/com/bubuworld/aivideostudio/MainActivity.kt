@@ -190,7 +190,7 @@ private fun StudioScreen() {
                         val text = scenes.joinToString("\n\n") { s ->
                             "СЦЕНА ${s.number} / ${s.seconds} сек. — ${s.heading}\nПРОМПТ: ${s.visual} ${s.camera} ${s.action}\n$continuity\n$negatives"
                         }
-                        clipboard.setText(AnnotatedString("AI VIDEO STUDIO — ПАКЕТ ПРОМПТОВ\\nИдея: $prompt\\nФормат: $ratio • $duration\\n\\n$text"))
+                        clipboard.setText(AnnotatedString("AI VIDEO STUDIO — ПАКЕТ ПРОМПТОВ\nИдея: $prompt\nФормат: $ratio • $duration\n\n$text"))
                         status = "Полный пакет промптов для ${scenes.size} сцен скопирован."
                     }) { Text("Копировать промпты") }
                 }
