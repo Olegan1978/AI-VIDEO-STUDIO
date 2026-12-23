@@ -1,6 +1,9 @@
 package com.bubuworld.aivideostudio
 
 import android.os.Bundle
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -10,6 +13,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -125,6 +131,8 @@ private fun StudioScreen() {
     var apiKeyInput by remember { mutableStateOf("") }
     var keyConfigured by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<SavedProject>>(emptyList()) }
+    var generating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val panel = Color(0xFF151D2E)
@@ -235,6 +243,50 @@ private fun StudioScreen() {
                     Text("Подключение видеопровайдера", fontWeight = FontWeight.Bold, color = Color.White)
                     Text(if (keyConfigured) "API-ключ сохранён на устройстве." else "API-ключ не добавлен.", color = Color(0xFFB8C2D9), fontSize = 12.sp)
                     OutlinedButton(onClick = { apiKeyInput = ""; showApiDialog = true }) { Text(if (keyConfigured) "Изменить API-ключ" else "Добавить API-ключ") }
+                    Button(
+                        onClick = {
+                            if (prompt.isBlank()) {
+                                status = "Сначала напиши идею видео."
+                            } else {
+                                scope.launch {
+                                    generating = true
+                                    try {
+                                        val token = SecureApiKeyStore.read(context)
+                                            ?: throw IllegalStateException("Добавь API-токен Kandinsky.")
+                                        status = "Отправляю задачу Kandinsky…"
+                                        val mp4 = KandinskyVideoProvider.generateFiveSecondClip(
+                                            prompt = prompt.trim(),
+                                            ratio = ratio,
+                                            token = token,
+                                            onProgress = { message -> scope.launch { status = message } }
+                                        )
+                                        val savedUri = withContext(Dispatchers.IO) {
+                                            val values = ContentValues().apply {
+                                                put(MediaStore.Video.Media.DISPLAY_NAME, "AI_VIDEO_STUDIO_${System.currentTimeMillis()}.mp4")
+                                                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                                                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AI Video Studio")
+                                            }
+                                            val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                                                ?: throw IllegalStateException("Не удалось создать файл в галерее.")
+                                            context.contentResolver.openOutputStream(uri)?.use { it.write(mp4) }
+                                                ?: throw IllegalStateException("Не удалось записать MP4.")
+                                            uri
+                                        }
+                                        status = "Готово! 5-секундный клип сохранён в Movies/AI Video Studio. Файл: $savedUri"
+                                    } catch (error: Exception) {
+                                        status = "Генерация не завершена: ${error.message ?: "неизвестная ошибка"}"
+                                    } finally {
+                                        generating = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = keyConfigured && !generating && prompt.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (generating) "ГЕНЕРАЦИЯ…" else "СОЗДАТЬ ТЕСТОВЫЙ КЛИП 5 СЕКУНД")
+                    }
+                    Text("Провайдер: Kandinsky 6.5 Preview. Нужен отдельный API-токен с доступом к модели.", color = Color(0xFFB8C2D9), fontSize = 11.sp)
                     if (keyConfigured) TextButton(onClick = {
                         SecureApiKeyStore.clear(context); keyConfigured = false; status = "Ключ удалён с устройства."
                     }) { Text("Удалить ключ") }
@@ -246,7 +298,7 @@ private fun StudioScreen() {
                     Text(status, color = Color(0xFFD8E0F0), fontSize = 13.sp)
                 }
             }
-            Text("Версия 0.4.0 • История проектов и раскадровка", color = Color(0xFF7F8BA5), fontSize = 11.sp)
+            Text("Версия 0.5.0 • Kandinsky API • История проектов", color = Color(0xFF7F8BA5), fontSize = 11.sp)
         }
     }
 
