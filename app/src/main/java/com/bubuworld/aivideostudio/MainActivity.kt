@@ -132,7 +132,7 @@ private fun StudioScreen() {
                     TextButton(onClick = {
                         val continuity = "НЕПРЕРЫВНОСТЬ: Во всех сценах сохраняй одинаковую внешность, одежду, пропорции, цвет и возраст персонажей. Не добавляй новых героев без причины. Сохраняй направление движения и расположение объектов."
                         val negatives = "ИЗБЕГАТЬ: смены внешности героя, лишних конечностей, мерцания, скачков масштаба, внезапной смены локации, текста и логотипов, нелогичных перемещений предметов."
-                        val text = scenes.joinToString("\\n\\n") { s ->
+                        val text = scenes.joinToString("\n\n") { s ->
                             "СЦЕНА ${s.number} / ${s.seconds} сек. — ${s.heading}\\nПРОМПТ: ${s.visual} ${s.camera} ${s.action}\\n$continuity\\n$negatives"
                         }
                         clipboard.setText(AnnotatedString("AI VIDEO STUDIO — ПАКЕТ ПРОМПТОВ\\nИдея: $prompt\\nФормат: $ratio • $duration\\n\\n$text"))
