@@ -57,9 +57,14 @@ object KandinskyVideoProvider {
         if (!finished) throw IllegalStateException("Провайдер не завершил задачу за 10 минут. Последний статус: $lastStatus")
         onProgress("Клип готов. Скачиваю MP4…")
         val bytes = request("GET", "$BASE/tasks/$taskId/result", token)
-        if (bytes.size < 1024 || !(bytes[0] == 0x00.toByte() && bytes[1] == 0x00.toByte() || bytes[4] == 0x66.toByte())) {
-            // MP4 commonly begins with an ftyp box at byte 4; return non-empty data for provider variants.
-            if (bytes.size < 1024) throw IllegalStateException("Провайдер вернул пустой или слишком маленький файл.")
+        if (bytes.size < 1024) {
+            throw IllegalStateException("Провайдер вернул пустой или слишком маленький MP4.")
+        }
+        val hasFtyp = bytes.size >= 8 &&
+            bytes[4] == 0x66.toByte() && bytes[5] == 0x74.toByte() &&
+            bytes[6] == 0x79.toByte() && bytes[7] == 0x70.toByte()
+        if (!hasFtyp) {
+            throw IllegalStateException("Ответ провайдера не похож на MP4. Файл не сохранён.")
         }
         bytes
     }
