@@ -35,7 +35,7 @@ object KandinskyVideoProvider {
 
         var finished = false
         var lastStatus = ""
-        repeat(120) {
+        for (attempt in 0 until 120) {
             delay(5000)
             val statusBytes = request("GET", "$BASE/tasks/$taskId", token)
             val statusJson = JSONObject(String(statusBytes, Charsets.UTF_8))
@@ -48,10 +48,9 @@ object KandinskyVideoProvider {
             }
             if (lastStatus in listOf("done", "success", "succeeded", "completed", "complete", "ready")) {
                 finished = true
-                return@repeat
+                break
             }
             onProgress("Генерация клипа… статус: ${lastStatus.ifBlank { "в обработке" }}")
-            if (finished) return@withContext@repeat
         }
         if (!finished) throw IllegalStateException("Провайдер не завершил задачу за 10 минут. Последний статус: $lastStatus")
         onProgress("Клип готов. Скачиваю MP4…")
