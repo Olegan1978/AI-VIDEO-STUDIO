@@ -130,10 +130,14 @@ private fun StudioScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                     Text("3. План сцен", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     TextButton(onClick = {
-                        val text = scenes.joinToString("\\n\\n") { s -> "СЦЕНА ${s.number} • ${s.seconds} сек. • ${s.heading}\\nВИЗУАЛ: ${s.visual}\\nКАМЕРА: ${s.camera}\\nДЕЙСТВИЕ: ${s.action}" }
-                        clipboard.setText(AnnotatedString("AI VIDEO STUDIO\\nИдея: $prompt\\nФормат: $ratio • $duration\\n\\n$text"))
-                        status = "Раскадровка скопирована в буфер обмена."
-                    }) { Text("Копировать план") }
+                        val continuity = "НЕПРЕРЫВНОСТЬ: Во всех сценах сохраняй одинаковую внешность, одежду, пропорции, цвет и возраст персонажей. Не добавляй новых героев без причины. Сохраняй направление движения и расположение объектов."
+                        val negatives = "ИЗБЕГАТЬ: смены внешности героя, лишних конечностей, мерцания, скачков масштаба, внезапной смены локации, текста и логотипов, нелогичных перемещений предметов."
+                        val text = scenes.joinToString("\\n\\n") { s ->
+                            "СЦЕНА ${s.number} / ${s.seconds} сек. — ${s.heading}\\nПРОМПТ: ${s.visual} ${s.camera} ${s.action}\\n$continuity\\n$negatives"
+                        }
+                        clipboard.setText(AnnotatedString("AI VIDEO STUDIO — ПАКЕТ ПРОМПТОВ\\nИдея: $prompt\\nФормат: $ratio • $duration\\n\\n$text"))
+                        status = "Полный пакет промптов для ${scenes.size} сцен скопирован."
+                    }) { Text("Копировать промпты") }
                 }
                 scenes.forEach { scene ->
                     Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
