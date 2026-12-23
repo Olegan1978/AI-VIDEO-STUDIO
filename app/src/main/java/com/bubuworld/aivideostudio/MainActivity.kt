@@ -247,6 +247,8 @@ private fun StudioScreen() {
                         onClick = {
                             if (prompt.isBlank()) {
                                 status = "Сначала напиши идею видео."
+                            } else if (duration != "15 секунд") {
+                                status = "Сейчас подключена генерация одного ролика до 15 секунд. Для теста выбери длительность 15 секунд."
                             } else {
                                 scope.launch {
                                     generating = true
@@ -254,9 +256,13 @@ private fun StudioScreen() {
                                         val token = SecureApiKeyStore.read(context)
                                             ?: throw IllegalStateException("Добавь API-токен Kandinsky.")
                                         status = "Отправляю задачу Kandinsky…"
-                                        val mp4 = KandinskyVideoProvider.generateFiveSecondClip(
-                                            prompt = prompt.trim(),
+                                        val scenePrompt = scenes.takeIf { it.isNotEmpty() }?.joinToString("\n") { scene ->
+                                            "Сцена ${scene.number}: ${scene.visual}. ${scene.camera}. ${scene.action}."
+                                        } ?: prompt.trim()
+                                        val mp4 = KandinskyVideoProvider.generateClip(
+                                            prompt = (prompt.trim() + "\n" + scenePrompt).take(2048),
                                             ratio = ratio,
+                                            durationSeconds = 15,
                                             token = token,
                                             onProgress = { message -> scope.launch { status = message } }
                                         )
@@ -284,9 +290,9 @@ private fun StudioScreen() {
                         enabled = keyConfigured && !generating && prompt.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (generating) "ГЕНЕРАЦИЯ…" else "СОЗДАТЬ ТЕСТОВЫЙ КЛИП 5 СЕКУНД")
+                        Text(if (generating) "ГЕНЕРАЦИЯ…" else "СОЗДАТЬ ВИДЕО 15 СЕКУНД")
                     }
-                    Text("Провайдер: Kandinsky 6.5 Preview. Нужен отдельный API-токен с доступом к модели.", color = Color(0xFFB8C2D9), fontSize = 11.sp)
+                    Text("Провайдер: Kandinsky 6.5 Preview T2VA. Создаёт MP4 со звуком до 15 секунд. Нужен отдельный API-токен.", color = Color(0xFFB8C2D9), fontSize = 11.sp)
                     if (keyConfigured) TextButton(onClick = {
                         SecureApiKeyStore.clear(context); keyConfigured = false; status = "Ключ удалён с устройства."
                     }) { Text("Удалить ключ") }
