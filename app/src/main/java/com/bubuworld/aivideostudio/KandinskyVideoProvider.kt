@@ -1,0 +1,92 @@
+package com.bubuworld.aivideostudio
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Kandinsky API adapter. The provider issues API tokens separately; the app never embeds one.
+ * API flow: create task -> poll task -> download MP4.
+ */
+object KandinskyVideoProvider {
+    private const val BASE = "https://kandinskyapi.sberdevices.ru/v1"
+
+    suspend fun generateFiveSecondClip(
+        prompt: String,
+        ratio: String,
+        token: String,
+        onProgress: (String) -> Unit
+    ): ByteArray = withContext(Dispatchers.IO) {
+        require(prompt.isNotBlank()) { "Опиши сцену для генерации." }
+        require(token.isNotBlank()) { "Сначала добавь API-токен." }
+
+        val payload = JSONObject()
+            .put("censor", true)
+            .put("params", JSONObject()
+                .put("query", prompt.take(2048))
+                .put("aspect_ratio", ratio)
+                .put("duration", 5))
+        val created = request("POST", "$BASE/tasks/kandinsky6.5-preview-t2va", token, payload.toString())
+        val taskId = JSONObject(String(created, Charsets.UTF_8)).optString("task_id")
+        if (taskId.isBlank()) throw IllegalStateException("Провайдер не вернул task_id.")
+
+        var finished = false
+        var lastStatus = ""
+        repeat(120) {
+            delay(5000)
+            val statusBytes = request("GET", "$BASE/tasks/$taskId", token)
+            val statusJson = JSONObject(String(statusBytes, Charsets.UTF_8))
+            lastStatus = statusJson.optString("status").ifBlank {
+                statusJson.optString("state")
+            }.lowercase()
+            val error = statusJson.optString("error")
+            if (lastStatus in listOf("failed", "error", "cancelled", "canceled")) {
+                throw IllegalStateException(error.ifBlank { "Генерация завершилась ошибкой: $lastStatus" })
+            }
+            if (lastStatus in listOf("done", "success", "succeeded", "completed", "complete", "ready")) {
+                finished = true
+                return@repeat
+            }
+            onProgress("Генерация клипа… статус: ${lastStatus.ifBlank { "в обработке" }}")
+            if (finished) return@withContext@repeat
+        }
+        if (!finished) throw IllegalStateException("Провайдер не завершил задачу за 10 минут. Последний статус: $lastStatus")
+        onProgress("Клип готов. Скачиваю MP4…")
+        val bytes = request("GET", "$BASE/tasks/$taskId/result", token)
+        if (bytes.size < 1024 || !(bytes[0] == 0x00.toByte() && bytes[1] == 0x00.toByte() || bytes[4] == 0x66.toByte())) {
+            // MP4 commonly begins with an ftyp box at byte 4; return non-empty data for provider variants.
+            if (bytes.size < 1024) throw IllegalStateException("Провайдер вернул пустой или слишком маленький файл.")
+        }
+        bytes
+    }
+
+    private fun request(method: String, address: String, token: String, body: String? = null): ByteArray {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 30_000
+            readTimeout = 120_000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Accept", "*/*")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(String(response, Charsets.UTF_8)).optString("message") }.getOrNull()
+                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Ошибка API HTTP $code")
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
