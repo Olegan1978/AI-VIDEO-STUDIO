@@ -1,6 +1,8 @@
 package com.bubuworld.aivideostudio
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
@@ -236,6 +238,35 @@ private fun StudioScreen() {
                             Divider(color = Color(0xFF303B52))
                         }
                     }
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Генерация через Google Flow", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 18.sp)
+                    Text("Бесплатный дневной лимит Flow используется на сайте Google. Приложение подготовит промпт и откроет Flow; генерация и скачивание выполняются в самом Flow.", color = Color(0xFFB8C2D9), fontSize = 12.sp)
+                    Button(onClick = {
+                        if (prompt.isBlank()) {
+                            status = "Сначала напишите идею видео."
+                        } else {
+                            val sceneSummary = scenes.takeIf { it.isNotEmpty() }?.joinToString(" ") { s ->
+                                "${s.heading}: ${s.visual} ${s.camera} ${s.action}"
+                            } ?: prompt.trim()
+                            val flowPrompt = """
+Create one complete 10-second video. Aspect ratio: $ratio.
+Story idea: ${prompt.trim()}
+Visual direction and action: $sceneSummary
+Maintain strict character and object continuity throughout the entire clip. Keep the same character appearance, clothing, proportions, colors and location. Show one clear beginning, action and payoff within 10 seconds. Natural fluid motion, expressive characters, cinematic composition, coherent physics, stable camera movement.
+No cuts that change character identity, no extra limbs, no flicker, no subtitles, no captions, no logos, no visible watermark, no borders.
+""".trimIndent()
+                            clipboard.setText(AnnotatedString(flowPrompt))
+                            status = "Промпт для 10-секундного ролика скопирован. Открой Google Flow и вставь его в поле генерации."
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("СКОПИРОВАТЬ ПРОМПТ ДЛЯ FLOW • 10 СЕК") }
+                    OutlinedButton(onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://labs.google/fx/tools/flow"))
+                        context.startActivity(intent)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ОТКРЫТЬ GOOGLE FLOW") }
+                    Text("Примечание: доступность бесплатных кредитов зависит от страны и аккаунта. В приложении нет обхода ограничений и скрытого подключения к Flow API.", color = Color(0xFFB8C2D9), fontSize = 11.sp)
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
