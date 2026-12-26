@@ -1,11 +1,14 @@
 package com.bubuworld.aivideostudio
 
 import android.os.Bundle
+import android.os.Build
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
 import android.net.Uri
-import android.content.ContentValues
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -15,9 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -122,25 +122,56 @@ private fun buildStoryboard(prompt: String, duration: String, ratio: String): Li
     }
 }
 
+private fun segmentPrompts(prompt: String, scenes: List<Scene>, parts: Int): List<String> =
+    (0 until parts).map { i ->
+        val chunk = scenes.subList(i * scenes.size / parts, (i + 1) * scenes.size / parts)
+        val header = if (parts == 1) prompt.trim() else
+            "${prompt.trim().take(600)}\nЧасть ${i + 1} из $parts одной истории. Те же герои, одежда, цвета и стиль во всех частях."
+        (header + "\n" + chunk.joinToString("\n") { scene ->
+            "Сцена ${scene.number}: ${scene.visual}. ${scene.camera}. ${scene.action}."
+        }).take(2048)
+    }
+
 @Composable
 private fun StudioScreen() {
-    var prompt by remember { mutableStateOf("") }
-    var ratio by remember { mutableStateOf("9:16") }
-    var duration by remember { mutableStateOf("15 секунд") }
+    var prompt by rememberSaveable { mutableStateOf("") }
+    var ratio by rememberSaveable { mutableStateOf("9:16") }
+    var duration by rememberSaveable { mutableStateOf("15 секунд") }
     var status by remember { mutableStateOf("Введите идею и нажмите «Собрать сценарий».") }
     var scenes by remember { mutableStateOf<List<Scene>>(emptyList()) }
     var showApiDialog by remember { mutableStateOf(false) }
     var apiKeyInput by remember { mutableStateOf("") }
     var keyConfigured by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<SavedProject>>(emptyList()) }
-    var generating by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val generating = GenerationManager.running
     val context = LocalContext.current
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) pendingAction?.invoke() else status = "Без доступа к памяти видео нельзя сохранить в галерею."
+        pendingAction = null
+    }
+    // Android 8–9 need an explicit permission to write into the shared Movies folder.
+    fun withStorageAccess(action: () -> Unit) {
+        val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        ) {
+            action()
+        } else {
+            pendingAction = action
+            storagePermission.launch(permission)
+        }
+    }
     val clipboard = LocalClipboardManager.current
     val panel = Color(0xFF151D2E)
     val accent = Color(0xFF8B70FF)
 
-    LaunchedEffect(Unit) { keyConfigured = SecureApiKeyStore.hasKey(context); history = ProjectHistory.load(context) }
+    LaunchedEffect(Unit) {
+        keyConfigured = SecureApiKeyStore.hasKey(context)
+        history = ProjectHistory.load(context)
+        GenerationManager.restore(context)
+    }
+    LaunchedEffect(GenerationManager.message) { GenerationManager.message?.let { status = it } }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = accent, surface = panel)) {
         Column(
@@ -274,56 +305,30 @@ No cuts that change character identity, no extra limbs, no flicker, no subtitles
                     Text("Подключение видеопровайдера", fontWeight = FontWeight.Bold, color = Color.White)
                     Text(if (keyConfigured) "API-ключ сохранён на устройстве." else "API-ключ не добавлен.", color = Color(0xFFB8C2D9), fontSize = 12.sp)
                     OutlinedButton(onClick = { apiKeyInput = ""; showApiDialog = true }) { Text(if (keyConfigured) "Изменить API-ключ" else "Добавить API-ключ") }
+                    val seconds = duration.substringBefore(' ').toIntOrNull() ?: 15
                     Button(
-                        onClick = {
-                            if (prompt.isBlank()) {
-                                status = "Сначала напиши идею видео."
-                            } else if (duration != "15 секунд") {
-                                status = "Сейчас подключена генерация одного ролика до 15 секунд. Для теста выбери длительность 15 секунд."
-                            } else {
-                                scope.launch {
-                                    generating = true
-                                    try {
-                                        val token = SecureApiKeyStore.read(context)
-                                            ?: throw IllegalStateException("Добавь API-токен Kandinsky.")
-                                        status = "Отправляю задачу Kandinsky…"
-                                        val scenePrompt = scenes.takeIf { it.isNotEmpty() }?.joinToString("\n") { scene ->
-                                            "Сцена ${scene.number}: ${scene.visual}. ${scene.camera}. ${scene.action}."
-                                        } ?: prompt.trim()
-                                        val mp4 = KandinskyVideoProvider.generateClip(
-                                            prompt = (prompt.trim() + "\n" + scenePrompt).take(2048),
-                                            ratio = ratio,
-                                            durationSeconds = 15,
-                                            token = token,
-                                            onProgress = { message -> scope.launch { status = message } }
-                                        )
-                                        val savedUri = withContext(Dispatchers.IO) {
-                                            val values = ContentValues().apply {
-                                                put(MediaStore.Video.Media.DISPLAY_NAME, "AI_VIDEO_STUDIO_${System.currentTimeMillis()}.mp4")
-                                                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                                                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AI Video Studio")
-                                            }
-                                            val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                                                ?: throw IllegalStateException("Не удалось создать файл в галерее.")
-                                            context.contentResolver.openOutputStream(uri)?.use { it.write(mp4) }
-                                                ?: throw IllegalStateException("Не удалось записать MP4.")
-                                            uri
-                                        }
-                                        status = "Готово! 15-секундный клип сохранён в Movies/AI Video Studio. Файл: $savedUri"
-                                    } catch (error: Exception) {
-                                        status = "Генерация не завершена: ${error.message ?: "неизвестная ошибка"}"
-                                    } finally {
-                                        generating = false
-                                    }
-                                }
-                            }
-                        },
-                        enabled = keyConfigured && !generating && prompt.isNotBlank(),
+                        onClick = { withStorageAccess {
+                            val plan = scenes.takeIf { list -> list.isNotEmpty() && list.sumOf { it.seconds } == seconds }
+                                ?: buildStoryboard(prompt, duration, ratio)
+                            scenes = plan
+                            GenerationManager.start(context, segmentPrompts(prompt, plan, seconds / 15), ratio)
+                        } },
+                        enabled = keyConfigured && !generating && !GenerationManager.hasPending && prompt.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (generating) "ГЕНЕРАЦИЯ…" else "СОЗДАТЬ ВИДЕО 15 СЕКУНД")
+                        Text(if (generating) "ГЕНЕРАЦИЯ…" else "СОЗДАТЬ ВИДЕО $seconds СЕКУНД")
                     }
-                    Text("Провайдер: Kandinsky 6.5 Preview T2VA. Создаёт MP4 со звуком до 15 секунд. Нужен отдельный API-токен.", color = Color(0xFFB8C2D9), fontSize = 11.sp)
+                    if (GenerationManager.hasPending && !generating) {
+                        Button(
+                            onClick = { withStorageAccess { GenerationManager.resume(context) } },
+                            enabled = keyConfigured,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("ПРОДОЛЖИТЬ НЕЗАВЕРШЁННОЕ ВИДЕО") }
+                    }
+                    if (GenerationManager.hasPending) {
+                        TextButton(onClick = { GenerationManager.cancel(context) }) { Text("Отменить незавершённое видео") }
+                    }
+                    Text("Провайдер: Kandinsky 6.5 Preview T2VA. Один запрос даёт до 15 секунд: видео на 30 секунд — это 2 запроса, на 60 — 4, затем склейка. Между частями внешность героев может отличаться. Нужен отдельный API-токен.", color = Color(0xFFB8C2D9), fontSize = 11.sp)
                     if (keyConfigured) TextButton(onClick = {
                         SecureApiKeyStore.clear(context); keyConfigured = false; status = "Ключ удалён с устройства."
                     }) { Text("Удалить ключ") }
@@ -335,7 +340,7 @@ No cuts that change character identity, no extra limbs, no flicker, no subtitles
                     Text(status, color = Color(0xFFD8E0F0), fontSize = 13.sp)
                 }
             }
-            Text("Версия 0.5.0 • Kandinsky API • История проектов", color = Color(0xFF7F8BA5), fontSize = 11.sp)
+            Text("Версия 0.6.0 • Kandinsky API • История проектов", color = Color(0xFF7F8BA5), fontSize = 11.sp)
         }
     }
 
@@ -354,7 +359,7 @@ No cuts that change character identity, no extra limbs, no flicker, no subtitles
                     try {
                         SecureApiKeyStore.save(context, apiKeyInput.trim())
                         keyConfigured = true
-                        status = "Ключ сохранён. Для генерации MP4 нужно подключить API видеопровайдера."
+                        status = "Ключ сохранён."
                         showApiDialog = false
                     } catch (error: Exception) {
                         status = "Не удалось сохранить ключ: ${error.localizedMessage ?: "ошибка"}"

@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -14,13 +15,15 @@ import java.net.URL
 object KandinskyVideoProvider {
     private const val BASE = "https://kandinskyapi.sberdevices.ru/v1"
 
-    suspend fun generateClip(
+    /** The provider reported that the task itself failed, so it must be created again. */
+    class TaskFailedException(message: String) : IllegalStateException(message)
+
+    suspend fun createTask(
         prompt: String,
         ratio: String,
         durationSeconds: Int,
-        token: String,
-        onProgress: (String) -> Unit
-    ): ByteArray = withContext(Dispatchers.IO) {
+        token: String
+    ): String = withContext(Dispatchers.IO) {
         require(prompt.isNotBlank()) { "Опиши сцену для генерации." }
         require(normalizeToken(token).isNotBlank()) { "Сначала добавь API-токен Kandinsky API." }
         require(durationSeconds in listOf(5, 10, 15)) { "Длительность Kandinsky должна быть 5, 10 или 15 секунд." }
@@ -35,25 +38,40 @@ object KandinskyVideoProvider {
         val created = request("POST", "$BASE/tasks/kandinsky6.5-preview-t2va", cleanToken, payload.toString())
         val taskId = JSONObject(String(created, Charsets.UTF_8)).optString("task_id")
         if (taskId.isBlank()) throw IllegalStateException("Провайдер не вернул task_id.")
+        taskId
+    }
 
+    suspend fun awaitClip(
+        taskId: String,
+        token: String,
+        onProgress: (String) -> Unit
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val cleanToken = normalizeToken(token)
         var finished = false
         var lastStatus = ""
+        var networkErrors = 0
         for (attempt in 0 until 120) {
             delay(5000)
-            val statusBytes = request("GET", "$BASE/tasks/$taskId", cleanToken)
+            val statusBytes = try {
+                request("GET", "$BASE/tasks/$taskId", cleanToken).also { networkErrors = 0 }
+            } catch (error: IOException) {
+                if (++networkErrors >= 6) throw error
+                onProgress("Нет связи, повторяю запрос…")
+                continue
+            }
             val statusJson = JSONObject(String(statusBytes, Charsets.UTF_8))
             lastStatus = statusJson.optString("status").ifBlank {
                 statusJson.optString("state")
             }.lowercase()
             val error = statusJson.optString("error")
             if (lastStatus in listOf("failed", "error", "cancelled", "canceled")) {
-                throw IllegalStateException(error.ifBlank { "Генерация завершилась ошибкой: $lastStatus" })
+                throw TaskFailedException(error.ifBlank { "Генерация завершилась ошибкой: $lastStatus" })
             }
             if (lastStatus in listOf("done", "success", "succeeded", "completed", "complete", "ready")) {
                 finished = true
                 break
             }
-            onProgress("Генерация клипа… статус: ${lastStatus.ifBlank { "в обработке" }}")
+            onProgress("Генерация… статус: ${lastStatus.ifBlank { "в обработке" }}")
         }
         if (!finished) throw IllegalStateException("Провайдер не завершил задачу за 10 минут. Последний статус: $lastStatus")
         onProgress("Клип готов. Скачиваю MP4…")
